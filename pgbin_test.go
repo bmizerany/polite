@@ -254,8 +254,17 @@ func ensureServer(root *os.Root) error {
 	if cred != nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
 	}
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
+	// Send the server log to a file so routine startup and shutdown
+	// chatter stays out of test output. The log is reported only when
+	// the server fails to come up.
+	logPath := filepath.Join(dataDir, "postgres.log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		return err
+	}
+	defer logFile.Close()
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -265,7 +274,8 @@ func ensureServer(root *os.Root) error {
 	defer cancel()
 	if err := waitDefaultServerReady(ctx); err != nil {
 		cmd.Process.Signal(syscall.SIGQUIT)
-		return err
+		out, _ := os.ReadFile(logPath)
+		return fmt.Errorf("%w\n%s", err, out)
 	}
 	if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
 		return fmt.Errorf("postgres exited early: %v", cmd.ProcessState)
